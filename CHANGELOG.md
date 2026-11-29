@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-11-29
+
+### Added
+
+- **Energy Supply Constraints resource (`client.constraints`, #159).** Added `ConstraintsResource` and exported TypeScript types covering `GET /v1/constraints/monitors`, `GET /v1/constraints/us`, and `GET /v1/constraints/padd/{1..5}` with local input validation (`oilpriceapi-api#11691`).
+- **Crack spread `benchmark_basis` and historical `unit` (#159).** Exported `BenchmarkBasis` (`"physical_spot" | "futures"`) and added optional `benchmark_basis` on `CrackSpread` and `CrackSpreadHistory` plus `unit` on `CrackSpreadHistory` (`oilpriceapi-api#11681`).
+
+### Fixed
+
+- **Stopped sending unread `?region=` on `storage.regional()` (#159).** `GET /v1/storage/regional` refuses unknown query parameters with HTTP 400 (`oilpriceapi-api#11644`). `storage.regional(region?)` now calls `/v1/storage/regional` with no query params and applies case-insensitive client-side filtering when `region` is supplied.
+
 ## [2.2.0] - 2026-11-16
 
 ### Fixed
