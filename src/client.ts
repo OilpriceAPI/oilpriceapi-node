@@ -25,6 +25,7 @@ import {
 import { DieselResource } from "./resources/diesel.js";
 import { AlertsResource } from "./resources/alerts.js";
 import { CommoditiesResource } from "./resources/commodities.js";
+import { ConstraintsResource } from "./resources/constraints.js";
 import { FuturesResource } from "./resources/futures.js";
 import { StorageResource } from "./resources/storage.js";
 import { RigCountsResource } from "./resources/rig-counts.js";
@@ -286,6 +287,12 @@ export class OilPriceAPI {
    */
   public readonly fuelSurcharge: FuelSurchargeResource;
 
+  /**
+   * Energy Supply Constraints monitors catalog and US/PADD seasonal pressure
+   * indices (`/v1/constraints/*`).
+   */
+  public readonly constraints: ConstraintsResource;
+
   constructor(config: OilPriceAPIConfig = {}) {
     this.apiKey = config.apiKey || process.env.OILPRICEAPI_KEY || "";
     this.baseUrl = config.baseUrl || "https://api.oilpriceapi.com";
@@ -324,6 +331,7 @@ export class OilPriceAPI {
     this.subscriptions = new SubscriptionsResource(this);
     this.wellProduction = new WellProductionResource(this);
     this.fuelSurcharge = new FuelSurchargeResource(this);
+    this.constraints = new ConstraintsResource(this);
   }
 
   private requireApiKey(): string {

@@ -77,6 +77,7 @@ export type {
   HistoryPeriod,
   HistoryCoverage,
   PricedLeg,
+  BenchmarkBasis,
   CrackSpreadComponents,
   CrackSpread,
   CrackSpreadList,
@@ -390,6 +391,20 @@ export type { OilPriceAPIErrorDetails } from "./errors.js";
 export { DieselResource } from "./resources/diesel.js";
 export { AlertsResource } from "./resources/alerts.js";
 export { CommoditiesResource } from "./resources/commodities.js";
+export { ConstraintsResource } from "./resources/constraints.js";
+export type {
+  ConstraintMonitorRegion,
+  ConstraintMonitorCategory,
+  ConstraintMonitorApiStatus,
+  ConstraintPadd,
+  ConstraintMonitor,
+  ConstraintMonitorsFilters,
+  ConstraintMonitorsResponse,
+  ConstraintMonitorsOptions,
+  ConstraintComponentSource,
+  ConstraintComponent,
+  ConstraintRegionSnapshot,
+} from "./resources/constraints.js";
 export { FuturesResource } from "./resources/futures.js";
 export { StorageResource } from "./resources/storage.js";
 export { RigCountsResource } from "./resources/rig-counts.js";
