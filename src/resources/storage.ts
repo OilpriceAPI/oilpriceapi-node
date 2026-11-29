@@ -151,29 +151,43 @@ export class StorageResource {
   /**
    * Get regional storage breakdown
    *
-   * Returns storage levels by region (PADD districts) or a specific region.
+   * Returns storage levels by region (PADD districts). `GET /v1/storage/regional`
+   * returns all regions and refuses unknown query parameters such as `?region=`.
+   * If `region` is supplied, the response is filtered client-side instead of
+   * sending an unsupported query parameter.
    *
-   * @param region - Optional region code (e.g., "PADD1", "PADD2", "PADD3")
+   * @param region - Deprecated optional region code (e.g., "PADD1", "PADD2", "PADD3"),
+   *   filtered client-side when the response is an array or region map.
    * @returns Regional storage data
    *
    * @throws {OilPriceAPIError} If API request fails
    * @throws {AuthenticationError} If API key is invalid
-   *
-   * @example
-   * ```typescript
-   * // Get all regions
-   * const regions = await client.storage.regional();
-   *
-   * // Get specific region (Gulf Coast)
-   * const gulfCoast = await client.storage.regional('PADD3');
-   * console.log(`PADD 3 (Gulf Coast): ${gulfCoast.level} ${gulfCoast.unit}`);
-   * ```
    */
   async regional(region?: string): Promise<StorageData | StorageData[]> {
-    const params: Record<string, string> = {};
-    if (region) params.region = region;
+    const response = await this.client["request"]<StorageData | StorageData[]>(
+      "/v1/storage/regional",
+      {},
+    );
+    if (!region) return response;
 
-    return this.client["request"]<StorageData | StorageData[]>("/v1/storage/regional", params);
+    const target = region.trim().toLowerCase();
+    if (Array.isArray(response)) {
+      const match = response.find(
+        (entry) =>
+          entry.code?.trim().toLowerCase() === target ||
+          entry.name?.trim().toLowerCase() === target,
+      );
+      return match ?? response;
+    }
+    if (response && typeof response === "object") {
+      const map = response as unknown as Record<string, StorageData>;
+      for (const [key, value] of Object.entries(map)) {
+        if (key.trim().toLowerCase() === target && value && typeof value === "object") {
+          return value;
+        }
+      }
+    }
+    return response;
   }
 
   /**

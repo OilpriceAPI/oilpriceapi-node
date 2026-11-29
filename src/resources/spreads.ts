@@ -88,6 +88,9 @@ export interface CrackSpreadComponents {
   diesel?: PricedLeg;
 }
 
+/** Pricing basis for each leg of a crack spread (`api#11681`). */
+export type BenchmarkBasis = "physical_spot" | "futures";
+
 /** `GET /v1/spreads/crack`, and each entry of `/crack/all`. */
 export interface CrackSpread {
   /** `3-2-1`, `jet`, `diesel` or `gasoline` */
@@ -97,6 +100,8 @@ export interface CrackSpread {
   /** `USD/bbl` */
   unit: string;
   components: CrackSpreadComponents;
+  /** Code-to-basis map identifying physical spot vs. futures inputs (`api#11681`). */
+  benchmark_basis?: Record<string, BenchmarkBasis>;
   /** Oldest input's timestamp */
   timestamp: string;
   changes: MetricChanges;
@@ -131,6 +136,10 @@ export interface CrackSpreadPoint {
 export interface CrackSpreadHistory {
   spread_type: string;
   crude_benchmark: string;
+  /** `USD/bbl` (`api#11681`) */
+  unit?: string;
+  /** Code-to-basis map identifying physical spot vs. futures inputs (`api#11681`). */
+  benchmark_basis?: Record<string, BenchmarkBasis>;
   period: HistoryPeriod;
   /** Compare with `period` before assuming the whole window is present */
   coverage: HistoryCoverage;

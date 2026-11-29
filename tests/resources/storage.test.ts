@@ -151,42 +151,50 @@ describe("StorageResource", () => {
       expect((result as StorageData[]).length).toBe(3);
     });
 
-    it("should fetch specific region data with region parameter", async () => {
-      const mockData: StorageData = {
-        code: "PADD3",
-        name: "PADD 3 (Gulf Coast)",
-        level: 250000,
-        unit: "thousand_barrels",
-        timestamp: "2024-01-15T00:00:00Z",
-        change: -5000,
-      };
+    it("should filter regional data client-side without sending unsupported ?region= query param", async () => {
+      const mockData: StorageData[] = [
+        {
+          code: "PADD1",
+          name: "PADD 1 (East Coast)",
+          level: 8500,
+          unit: "thousand_barrels",
+          timestamp: "2024-01-15T00:00:00Z",
+        },
+        {
+          code: "PADD3",
+          name: "PADD 3 (Gulf Coast)",
+          level: 250000,
+          unit: "thousand_barrels",
+          timestamp: "2024-01-15T00:00:00Z",
+          change: -5000,
+        },
+      ];
 
       const requestSpy = vi.spyOn(client as any, "request").mockResolvedValue(mockData);
 
       const result = await client.storage.regional("PADD3");
 
-      expect(requestSpy).toHaveBeenCalledWith("/v1/storage/regional", {
-        region: "PADD3",
-      });
+      expect(requestSpy).toHaveBeenCalledWith("/v1/storage/regional", {});
       expect((result as StorageData).code).toBe("PADD3");
       expect((result as StorageData).level).toBe(250000);
     });
 
-    it("should pass PADD1 region correctly", async () => {
-      const mockData: StorageData = {
-        code: "PADD1",
-        level: 8500,
-        unit: "thousand_barrels",
-        timestamp: "2024-01-15T00:00:00Z",
-      };
+    it("should match PADD1 case-insensitively without sending ?region=", async () => {
+      const mockData: StorageData[] = [
+        {
+          code: "PADD1",
+          level: 8500,
+          unit: "thousand_barrels",
+          timestamp: "2024-01-15T00:00:00Z",
+        },
+      ];
 
       const requestSpy = vi.spyOn(client as any, "request").mockResolvedValue(mockData);
 
-      await client.storage.regional("PADD1");
+      const result = await client.storage.regional("padd1");
 
-      expect(requestSpy).toHaveBeenCalledWith("/v1/storage/regional", {
-        region: "PADD1",
-      });
+      expect(requestSpy).toHaveBeenCalledWith("/v1/storage/regional", {});
+      expect((result as StorageData).code).toBe("PADD1");
     });
   });
 
