@@ -1,8 +1,8 @@
 {
   "generatedFrom": {
     "api": "OilpriceAPI/oilpriceapi-api",
-    "commit": "b64093719",
-    "generatedAt": "2026-10-03"
+    "commit": "34d5ef5a7",
+    "generatedAt": "2026-12-14"
   },
   "routes": [
     {
@@ -2388,6 +2388,21 @@
     {
       "method": "GET",
       "path": "/v1/spreads/physical-premium/historical",
+      "audience": "openapi"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/spreads/spark",
+      "audience": "openapi"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/spreads/spark/all",
+      "audience": "openapi"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/spreads/spark/historical",
       "audience": "openapi"
     },
     {

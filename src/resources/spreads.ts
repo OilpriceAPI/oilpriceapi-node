@@ -17,6 +17,7 @@
  */
 
 import type { OilPriceAPI } from "../client.js";
+import { ValidationError } from "../errors.js";
 import {
   compactParams,
   dateRangeParams,
@@ -391,6 +392,181 @@ export interface PhysicalPremiumOptions {
 export interface PhysicalPremiumHistoryOptions extends PhysicalPremiumOptions, MetricsDateRangeOptions {}
 
 // ---------------------------------------------------------------------------
+// Spark spreads (US, UK, EU)
+// ---------------------------------------------------------------------------
+
+/** Market filter for {@link SpreadsResource.sparkAll}. */
+export type SparkSpreadMarket = "us" | "uk" | "eu";
+
+/** Dispatch profitability regime for a spark spread. */
+export type SparkSpreadDispatchSignal = "in_the_money" | "marginal" | "out_of_the_money";
+
+/** Trailing 90-day statistical regime for a spark spread. */
+export type SparkSpreadRegime =
+  | "scarcity_spike"
+  | "wide_margin"
+  | "normal"
+  | "compressed"
+  | "deep_compression";
+
+/** One underlying leg (power, natural gas, or carbon) of a spark spread. */
+export interface SparkSpreadLeg {
+  code: string;
+  price: number;
+  unit: string;
+  raw_price?: number;
+  raw_unit?: string;
+  as_of?: string;
+  collected_at?: string;
+  source?: string;
+  fallback_used?: boolean;
+  override?: boolean;
+}
+
+/** Underlying legs returned when `includeComponents` is `true` (default). */
+export interface SparkSpreadComponents {
+  power: SparkSpreadLeg;
+  gas: SparkSpreadLeg;
+  carbon?: SparkSpreadLeg;
+}
+
+/** Plant thermodynamic parameters applied to compute the spark spread. */
+export interface SparkSpreadPlant {
+  heat_rate_mmbtu_per_mwh: number;
+  thermal_efficiency_pct: number;
+  default_benchmark_used: boolean;
+  carbon_included: boolean;
+  chp_thermal_efficiency_pct?: number;
+}
+
+/** Trailing 90-day statistical distribution and regime on `/v1/spreads/spark`. */
+export interface SparkSpreadHistoricalContext {
+  window_days: number;
+  observations: number;
+  mean: number | null;
+  std: number | null;
+  z_score: number | null;
+  percentile: number | null;
+  regime: SparkSpreadRegime | null;
+  unit: string;
+}
+
+/** Hourly, daily, and annualized margin economics for a MW plant or campus. */
+export interface SparkSpreadFleetEconomics {
+  capacity_mw: number;
+  currency: string;
+  effective_margin_per_mwh: number;
+  hourly_margin: number;
+  daily_margin_24h: number;
+  annualized_margin_at_100pct_cf: number;
+  btm_self_gen_advantage_per_mwh: number;
+}
+
+/** `GET /v1/spreads/spark` and each entry of `/v1/spreads/spark/all`. */
+export interface SparkSpread {
+  zone: string;
+  name: string;
+  region: string;
+  market: SparkSpreadMarket;
+  currency: string;
+  unit: string;
+  derived_metric: boolean;
+  components_included: boolean;
+  spark_spread: number;
+  clean_spark_spread: number;
+  dispatch_signal: SparkSpreadDispatchSignal;
+  plant: SparkSpreadPlant;
+  methodology: Record<string, string>;
+  timestamp: string;
+  srmc?: number;
+  fuel_cost_per_mwh?: number;
+  carbon_cost_per_mwh?: number;
+  carbon_intensity_tco2_per_mwh?: number;
+  implied_market_heat_rate_mmbtu_per_mwh?: number | null;
+  breakeven_efficiency_pct?: number | null;
+  components?: SparkSpreadComponents;
+  historical_context?: SparkSpreadHistoricalContext;
+  chp_thermal_credit_per_mwh?: number;
+  chp_effective_spread?: number;
+  fleet_economics?: SparkSpreadFleetEconomics;
+  data_stale?: true;
+  stale_warning?: string;
+}
+
+/** `GET /v1/spreads/spark/all`. */
+export interface SparkSpreadList {
+  market: SparkSpreadMarket | "all";
+  derived_metric: boolean;
+  components_included: boolean;
+  zones_requested: number;
+  zones_available: number;
+  spreads: SparkSpread[];
+}
+
+/** One day of spark spread history. */
+export interface SparkSpreadPoint {
+  date: string;
+  spark_spread: number;
+  clean_spark_spread: number;
+  srmc: number;
+  power_price: number;
+  gas_price: number;
+  carbon_price: number | null;
+  implied_market_heat_rate_mmbtu_per_mwh: number | null;
+}
+
+/** `GET /v1/spreads/spark/historical`. */
+export interface SparkSpreadHistory {
+  zone: string;
+  name: string;
+  market: SparkSpreadMarket;
+  currency: string;
+  unit: string;
+  period: HistoryPeriod;
+  coverage: HistoryCoverage;
+  data_revised_at: string | null;
+  count: number;
+  data: SparkSpreadPoint[];
+}
+
+/** Options for {@link SpreadsResource.spark}. */
+export interface SparkSpreadOptions {
+  /** Hub or bidding zone (e.g. `houston`, `mid_atlantic`, `gb`, `de_lu`, `fr`, `nl`, `it_north`). */
+  zone?: string;
+  /** Plant heat rate in MMBtu/MWh (4.0 to 15.0). Mutually exclusive with `efficiency`. */
+  heatRate?: number;
+  /** Thermal efficiency as decimal (0.22..0.85) or percent (22..85). Mutually exclusive with `heatRate`. */
+  efficiency?: number;
+  /** Optional carbon allowance price override in zone currency per tCO2 (0..1000). */
+  carbonPrice?: number;
+  /** Optional CHP waste-heat recovery efficiency (0.05..0.60 or 5..60%). */
+  chpThermalEfficiency?: number;
+  /** Optional plant or campus capacity in MW (0.1..10000). */
+  capacityMw?: number;
+  /** Set `false` to omit underlying leg prices and cost breakdowns, returning strictly derived analytics. */
+  includeComponents?: boolean;
+}
+
+/** Options for {@link SpreadsResource.sparkAll}. */
+export interface SparkSpreadAllOptions {
+  /** Market filter: `us`, `uk`, or `eu`. Omit for all 22 zones. */
+  market?: SparkSpreadMarket;
+  heatRate?: number;
+  efficiency?: number;
+  chpThermalEfficiency?: number;
+  capacityMw?: number;
+  includeComponents?: boolean;
+}
+
+/** Options for {@link SpreadsResource.sparkHistorical}. */
+export interface SparkSpreadHistoryOptions extends MetricsDateRangeOptions {
+  zone?: string;
+  heatRate?: number;
+  efficiency?: number;
+  carbonPrice?: number;
+}
+
+// ---------------------------------------------------------------------------
 // Deprecated names (#112)
 // ---------------------------------------------------------------------------
 
@@ -483,6 +659,46 @@ const isPremium = (v: unknown) =>
     signal: "string",
     timestamp: "string",
   });
+
+const isSpark = (v: unknown) =>
+  matches(v, {
+    zone: "string",
+    name: "string",
+    region: "string",
+    market: "string",
+    currency: "string",
+    unit: "string",
+    derived_metric: "boolean",
+    components_included: "boolean",
+    spark_spread: "number",
+    clean_spark_spread: "number",
+    dispatch_signal: "string",
+    plant: "record",
+    methodology: "record",
+    timestamp: "string",
+  });
+
+function sparkNumberParam(value: unknown, label: string, min: number, max: number): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new ValidationError(`${label} must be a number between ${min} and ${max}`);
+  }
+  return String(value);
+}
+
+function sparkBoolParam(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") {
+    throw new ValidationError(`${label} must be a boolean`);
+  }
+  return value ? "true" : "false";
+}
+
+function validateSparkPlantOptions(options?: { heatRate?: number; efficiency?: number }): void {
+  if (options?.heatRate !== undefined && options?.efficiency !== undefined) {
+    throw new ValidationError("Specify either heatRate or efficiency, not both");
+  }
+}
 
 /**
  * Spreads Resource
@@ -683,5 +899,119 @@ export class SpreadsResource {
   /** Latest premium for every commodity with data. */
   async physicalPremiumAll(): Promise<PhysicalPremium[]> {
     return getMetricList(this.client, "/v1/spreads/physical-premium/all", "premiums", "physical premiums", isPremium);
+  }
+
+  /**
+   * Programmable U.S., UK, or European spark / clean spark spread.
+   *
+   * Set `includeComponents: false` to omit underlying leg prices and cost
+   * breakdowns, returning strictly derived spread, dispatch regime, and
+   * trailing 90-day `historical_context` (`z_score`, `percentile`, `regime`).
+   *
+   * @throws {ValidationError} Conflicting or out-of-range plant parameters
+   */
+  async spark(options?: SparkSpreadOptions): Promise<SparkSpread> {
+    validateSparkPlantOptions(options);
+    const params = compactParams({
+      zone: optionalSelector(options?.zone, "zone"),
+      heat_rate: sparkNumberParam(options?.heatRate, "heatRate", 4.0, 15.0),
+      efficiency: sparkNumberParam(options?.efficiency, "efficiency", 0.22, 85.0),
+      carbon_price: sparkNumberParam(options?.carbonPrice, "carbonPrice", 0.0, 1000.0),
+      chp_thermal_efficiency: sparkNumberParam(
+        options?.chpThermalEfficiency,
+        "chpThermalEfficiency",
+        0.05,
+        60.0,
+      ),
+      capacity_mw: sparkNumberParam(options?.capacityMw, "capacityMw", 0.1, 10000.0),
+      include_components: sparkBoolParam(options?.includeComponents, "includeComponents"),
+    });
+    return getMetric(this.client, "/v1/spreads/spark", params, "a spark spread", isSpark);
+  }
+
+  /**
+   * Live spark spread matrix across available U.S., UK, and EU zones.
+   *
+   * @throws {ValidationError} Invalid `market` or out-of-range plant parameters
+   */
+  async sparkAll(options?: SparkSpreadAllOptions): Promise<SparkSpreadList> {
+    validateSparkPlantOptions(options);
+    const rawMarket = optionalSelector(options?.market, "market");
+    const market = rawMarket?.toLowerCase();
+    if (market !== undefined && market !== "us" && market !== "uk" && market !== "eu") {
+      throw new ValidationError("market must be one of us, uk, eu");
+    }
+    const params = compactParams({
+      market,
+      heat_rate: sparkNumberParam(options?.heatRate, "heatRate", 4.0, 15.0),
+      efficiency: sparkNumberParam(options?.efficiency, "efficiency", 0.22, 85.0),
+      chp_thermal_efficiency: sparkNumberParam(
+        options?.chpThermalEfficiency,
+        "chpThermalEfficiency",
+        0.05,
+        60.0,
+      ),
+      capacity_mw: sparkNumberParam(options?.capacityMw, "capacityMw", 0.1, 10000.0),
+      include_components: sparkBoolParam(options?.includeComponents, "includeComponents"),
+    });
+    return getMetric(
+      this.client,
+      "/v1/spreads/spark/all",
+      params,
+      'an object with "market" and "spreads"',
+      (d) =>
+        matches(d, {
+          market: "string",
+          derived_metric: "boolean",
+          components_included: "boolean",
+          zones_requested: "number",
+          zones_available: "number",
+          spreads: "array",
+        }) && (d.spreads as unknown[]).every(isSpark),
+    );
+  }
+
+  /**
+   * Daily historical spark and clean spark spread series for a zone.
+   *
+   * @throws {ValidationError} Conflicting plant parameters, unparseable date, or start after end
+   */
+  async sparkHistorical(options?: SparkSpreadHistoryOptions): Promise<SparkSpreadHistory> {
+    validateSparkPlantOptions(options);
+    const params = {
+      ...compactParams({
+        zone: optionalSelector(options?.zone, "zone"),
+        heat_rate: sparkNumberParam(options?.heatRate, "heatRate", 4.0, 15.0),
+        efficiency: sparkNumberParam(options?.efficiency, "efficiency", 0.22, 85.0),
+        carbon_price: sparkNumberParam(options?.carbonPrice, "carbonPrice", 0.0, 1000.0),
+      }),
+      ...dateRangeParams(options),
+    };
+    return getMetric(
+      this.client,
+      "/v1/spreads/spark/historical",
+      params,
+      "a spark spread history",
+      (d) =>
+        matches(d, {
+          zone: "string",
+          name: "string",
+          market: "string",
+          currency: "string",
+          unit: "string",
+          coverage: "record",
+        }) &&
+        isHistory(
+          d,
+          {},
+          {
+            spark_spread: "number",
+            clean_spark_spread: "number",
+            srmc: "number",
+            power_price: "number",
+            gas_price: "number",
+          },
+        ),
+    );
   }
 }
