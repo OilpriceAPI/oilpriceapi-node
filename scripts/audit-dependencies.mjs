@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
 
-// TypeDoc 0.28 needs minimatch 10's matchOne API; remove this exception in #150.
-const allowedAdvisory = "https://github.com/advisories/GHSA-g3hv-75wg-m249";
+// TypeDoc 0.28 needs minimatch 10's matchOne API; remove these exceptions in #150.
+const allowedAdvisories = new Set([
+  "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+  "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+]);
 
 function audit(args) {
   const result = spawnSync("npm", ["audit", ...args, "--json"], {
@@ -34,7 +37,7 @@ if (
   (findings.length > 0 && advisories.length === 0) ||
   advisories.some(
     ({ name, severity, url }) =>
-      name !== "minimatch" || severity !== "moderate" || url !== allowedAdvisory,
+      name !== "minimatch" || severity !== "moderate" || !allowedAdvisories.has(url),
   )
 ) {
   throw new Error("Unexpected development dependency advisory; inspect npm audit");
