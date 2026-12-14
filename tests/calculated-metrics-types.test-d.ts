@@ -30,6 +30,9 @@ import type {
   RefineryMargin,
   RefineryMarginHistory,
   RelatedSpread,
+  SparkSpread,
+  SparkSpreadHistory,
+  SparkSpreadList,
   StorageAnalytics,
   // deprecated aliases
   SpreadValue,
@@ -102,6 +105,9 @@ describe("#112 return types are the wire payloads", () => {
     expectTypeOf<Ret<SP["physicalPremium"]>>().toEqualTypeOf<PhysicalPremium>();
     expectTypeOf<Ret<SP["physicalPremiumHistorical"]>>().toEqualTypeOf<PhysicalPremiumHistory>();
     expectTypeOf<Ret<SP["physicalPremiumAll"]>>().toEqualTypeOf<PhysicalPremium[]>();
+    expectTypeOf<Ret<SP["spark"]>>().toEqualTypeOf<SparkSpread>();
+    expectTypeOf<Ret<SP["sparkAll"]>>().toEqualTypeOf<SparkSpreadList>();
+    expectTypeOf<Ret<SP["sparkHistorical"]>>().toEqualTypeOf<SparkSpreadHistory>();
   });
 
   it("indicators", () => {
@@ -148,6 +154,18 @@ describe("#112 field types and nullability", () => {
     expectTypeOf<PhysicalPremium["premium"]>().toEqualTypeOf<number>();
     expectTypeOf<PhysicalPremium["percentile_1y"]>().toEqualTypeOf<number | null>();
     expectTypeOf<CurveStructure["spreads"]["m1_m6"]>().toEqualTypeOf<number>();
+  });
+
+  it("spark spreads", () => {
+    expectTypeOf<SparkSpread["spark_spread"]>().toEqualTypeOf<number>();
+    expectTypeOf<SparkSpread["clean_spark_spread"]>().toEqualTypeOf<number>();
+    expectTypeOf<SparkSpread["derived_metric"]>().toEqualTypeOf<boolean>();
+    expectTypeOf<SparkSpread["components_included"]>().toEqualTypeOf<boolean>();
+    expectTypeOf<SparkSpread["components"]>().toEqualTypeOf<
+      SparkSpread["components"]
+    >();
+    expectTypeOf<SparkSpread["historical_context"]>().not.toBeNever();
+    expectTypeOf<SparkSpreadHistory["coverage"]["complete"]>().toEqualTypeOf<boolean>();
   });
 
   it("indicators", () => {
