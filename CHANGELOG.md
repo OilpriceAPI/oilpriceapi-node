@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-12-14
+
+### Added
+
+- **U.S., UK, and EU Spark & Clean Spark Spreads (`client.spreads`, #169).** Added `client.spreads.spark()`, `client.spreads.sparkAll()`, and `client.spreads.sparkHistorical()` covering `GET /v1/spreads/spark`, `GET /v1/spreads/spark/all`, and `GET /v1/spreads/spark/historical`, along with exported TypeScript types (`SparkSpread`, `SparkSpreadList`, `SparkSpreadHistory`, `SparkSpreadHistoricalContext`, `SparkSpreadFleetEconomics`, and options types) and local parameter validation.
+- **Derived-only mode (`includeComponents: false` / `include_components=false`) and 90-day statistical context (#169).** Setting `includeComponents: false` omits underlying leg prices and cost breakdowns to return strictly derived spark/clean spark spreads, dispatch signal, and trailing 90-day `historical_context` (`z_score`, `percentile`, `regime`). Also supports plant tuning (`heatRate` or `efficiency`, `carbonPrice`, `chpThermalEfficiency`, `capacityMw`) and market filtering (`us`, `uk`, `eu`).
+
+### Security
+
+- **Dependency updates (#162, #168, #169).** Updated `cross-spawn` in the lockfile to resolve a critical advisory, bumped `ws` (`8.23.0` → `8.23.2`) and `@types/node` (`26.6.6` → `26.6.11`), and tracked the dev-only TypeDoc `minimatch` advisory.
+
 ## [2.3.0] - 2026-11-29
 
 ### Added
