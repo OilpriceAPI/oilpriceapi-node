@@ -211,6 +211,120 @@ An unknown carrier, or a covered carrier with no retrieved rate yet, returns
 surcharge. Parcel history requires `serviceLevel`. See
 [`examples/fuel-surcharge.ts`](examples/fuel-surcharge.ts).
 
+## Cryptographic Response Verification (Ed25519)
+
+OilPriceAPI signs HTTP responses with Ed25519 keys published at
+`https://api.oilpriceapi.com/.well-known/jwks.json`. The SDK verifies signatures
+offline using Node's built-in `node:crypto` (zero added runtime dependencies),
+caches the JWKS in memory for 1 hour, and refreshes automatically when a new
+`kid` arrives during key rotation.
+
+```typescript
+import { OilPriceAPI, verifyOilPriceResponse } from "oilpriceapi";
+
+// Automatic offline verification on every signed response
+const client = new OilPriceAPI({
+  apiKey: process.env.OILPRICEAPI_KEY,
+  verifySignatures: true,
+});
+
+const [brent] = await client.getLatestPrices({ commodity: "BRENT_CRUDE_USD" });
+console.log(brent.price, client.lastSignatureReceipt?.verified, client.lastSignatureReceipt?.verifyUrl);
+
+// Standalone offline verification on raw HTTP bytes (never re-serialize JSON)
+const raw = await client.raw.getLatestPrices({ commodity: "WTI_USD" });
+const receipt = await verifyOilPriceResponse(raw.rawBody!, raw.headers);
+if (!receipt.verified) throw new Error(receipt.reason);
+
+// Online verification fallback (POST /v1/verify)
+const online = await client.verifyReceipt();
+console.log(online.valid, online.key_id);
+```
+
+## Maritime & Freight Polling: ETag 304, 402 Recovery & Audit-Ready Fuel Surcharge
+
+GET requests automatically send `If-None-Match` using a bounded in-memory ETag
+LRU cache (default 256 entries; opt out with `etagCache: false`) and reuse the
+cached payload on HTTP `304 Not Modified`, avoiding redundant transfers while
+polling. Proactive billing warnings (`X-OilPriceAPI-Billing-Status` /
+`X-OilPriceAPI-Billing-Action`) surface via `onBillingWarning` and
+`client.lastBillingWarning`, and HTTP `402` errors expose typed self-serve
+recovery links (`creditPackCheckoutUrl`, `checkoutUrl`, `upgradeUrl`,
+`portalUrl`).
+
+```typescript
+import {
+  OilPriceAPI,
+  PaymentRequiredError,
+  calculateFuelSurcharge,
+} from "oilpriceapi";
+
+const client = new OilPriceAPI({
+  apiKey: process.env.OILPRICEAPI_KEY,
+  etagCache: true, // default: true (bounded 256-entry LRU)
+  onBillingWarning: (warning) => {
+    console.warn(`Billing status: ${warning.status} -> ${warning.action ?? ""}`);
+  },
+});
+
+try {
+  const [diesel] = await client.getLatestPrices({ commodity: "DIESEL_USD" });
+
+  // Pure, zero-dependency audit-ready FSC receipt for freight/maritime invoices
+  const fsc = calculateFuelSurcharge({
+    fuelPrice: diesel.price,
+    basePrice: 1.25,
+    mpg: 6.0,
+    miles: 450,
+    commodityCode: diesel.code,
+    sourceTimestamp: diesel.source_timestamp ?? diesel.created_at,
+    signatureReceipt: client.lastSignatureReceipt,
+  });
+
+  console.log({
+    fscPercent: fsc.fscPercent,
+    perMileRate: fsc.perMileRate,
+    totalSurcharge: fsc.totalSurcharge,
+    verifyUrl: fsc.verifyUrl,
+  });
+} catch (error) {
+  if (error instanceof PaymentRequiredError) {
+    console.error("Resolve billing:", {
+      creditPack: error.creditPackCheckoutUrl,
+      checkout: error.checkoutUrl,
+      upgrade: error.upgradeUrl,
+      portal: error.portalUrl,
+    });
+  } else {
+    throw error;
+  }
+}
+```
+
+## AI Agent Grounding
+
+Pair `getMarketBrief()` with offline Ed25519 verification so autonomous agents
+attach source timestamps, freshness metadata, and verifiable provenance receipts
+to every energy-market citation:
+
+```typescript
+const agentClient = new OilPriceAPI({
+  apiKey: process.env.OILPRICEAPI_KEY,
+  verifySignatures: true,
+});
+
+const brief = await agentClient.getMarketBrief(["BRENT_CRUDE_USD", "WTI_USD", "NATURAL_GAS_USD"]);
+const receipt = agentClient.lastSignatureReceipt;
+
+console.log({
+  commodities: brief.commodities,
+  signedKeyId: receipt?.keyId,
+  contentSha256: receipt?.contentSha256,
+  verified: receipt?.verified,
+  verifyUrl: receipt?.verifyUrl,
+});
+```
+
 ## Recovery
 
 The package exposes typed errors for customer-recoverable boundaries:

@@ -15,6 +15,12 @@
 
 import type { OilPriceAPI } from "../client.js";
 import { OilPriceAPIError, ValidationError } from "../errors.js";
+import {
+  calculateFuelSurcharge,
+  type FuelSurchargeCalculation,
+  type FuelSurchargeCalculationInput,
+} from "../fuel-surcharge-calculator.js";
+import type { VerifyResponseOptions } from "../verification.js";
 
 /** LTL carriers with fuel-surcharge coverage as of 2026-09-13. */
 export type LtlFuelSurchargeCarrier =
@@ -354,8 +360,19 @@ export class ParcelFuelSurchargeResource {
   }
 }
 
+/** Options for {@link FuelSurchargeResource.calculateFromLatestPrice}. */
+export interface FuelSurchargeFromLatestPriceOptions
+  extends Omit<FuelSurchargeCalculationInput, "fuelPrice" | "sourceTimestamp" | "signatureReceipt"> {
+  /** Commodity code to fetch (default: `"DIESEL_USD"`). */
+  commodity?: string;
+  /** Verify the signed API response offline via Ed25519 before attaching the receipt. */
+  verify?: boolean;
+  /** Optional Ed25519 verification options when `verify` is true. */
+  verifyOptions?: VerifyResponseOptions;
+}
+
 /**
- * Carrier fuel surcharges: `ltl` and `parcel`.
+ * Carrier fuel surcharges: `ltl` and `parcel`, plus audit-ready FSC calculation helpers.
  *
  * @example
  * ```typescript
@@ -373,8 +390,62 @@ export class FuelSurchargeResource {
   /** Parcel carriers, by service level */
   public readonly parcel: ParcelFuelSurchargeResource;
 
-  constructor(client: OilPriceAPI) {
+  constructor(private client: OilPriceAPI) {
     this.ltl = new LtlFuelSurchargeResource(client);
     this.parcel = new ParcelFuelSurchargeResource(client);
+  }
+
+  /**
+   * Compute an audit-ready fuel surcharge and automatically attach
+   * `client.lastSignatureReceipt` when no receipt is explicitly passed.
+   */
+  calculate(input: FuelSurchargeCalculationInput): FuelSurchargeCalculation {
+    return calculateFuelSurcharge({
+      ...input,
+      signatureReceipt:
+        input.signatureReceipt !== undefined
+          ? input.signatureReceipt
+          : this.client.lastSignatureReceipt,
+    });
+  }
+
+  /**
+   * Fetch the latest fuel price (default `DIESEL_USD`), optionally verify its
+   * Ed25519 signature offline, and return an audit-ready fuel surcharge receipt.
+   */
+  async calculateFromLatestPrice(
+    options: FuelSurchargeFromLatestPriceOptions = {},
+  ): Promise<FuelSurchargeCalculation> {
+    const commodity = options.commodity ?? "DIESEL_USD";
+    const prices = await this.client.getLatestPrices({ commodity });
+    const record = prices[0];
+    if (!record || typeof record.price !== "number" || !Number.isFinite(record.price)) {
+      throw new OilPriceAPIError(
+        `No valid price returned for commodity ${commodity}`,
+        undefined,
+        "NO_PRICE_DATA",
+      );
+    }
+
+    let receipt = this.client.lastSignatureReceipt;
+    if (options.verify && receipt) {
+      receipt = await this.client.verifyLastResponse({
+        throwOnFailure: true,
+        ...options.verifyOptions,
+      });
+    }
+
+    const sourceTimestamp =
+      record.source_timestamp ?? record.as_of ?? record.collected_at ?? record.created_at;
+
+    return calculateFuelSurcharge({
+      ...options,
+      fuelPrice: record.price,
+      commodityCode: options.commodityCode ?? record.code ?? commodity,
+      currency: options.currency ?? record.currency ?? "USD",
+      unit: options.unit ?? record.unit ?? "gallon",
+      sourceTimestamp,
+      signatureReceipt: receipt,
+    });
   }
 }

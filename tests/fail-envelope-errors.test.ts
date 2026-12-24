@@ -147,7 +147,9 @@ describe("#111 fail-envelope reasons reach error.message", () => {
 
     expect(isQuotaError(error)).toBe(true);
     expect(error.code).toBe("WATCH_LIMIT");
-    expect(error.message).toBe("Your plan allows up to 1 active watches. Upgrade for more.");
+    expect(error.message).toContain("Your plan allows up to 1 active watches. Upgrade for more.");
+    expect(error.message).toContain("https://www.oilpriceapi.com/pricing");
+    expect(error.upgradeUrl).toBe("https://www.oilpriceapi.com/pricing");
     expect(error.remediationUrl).toBe("https://www.oilpriceapi.com/pricing");
   });
 });

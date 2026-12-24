@@ -8,6 +8,14 @@ export interface OilPriceAPIErrorDetails {
   requiredPlan?: string;
   requiredFeature?: string;
   remediationUrl?: string;
+  /** Self-serve checkout URL for upgrading or resolving payment (402). */
+  checkoutUrl?: string;
+  /** Direct checkout URL to purchase an on-demand credit pack (402). */
+  creditPackCheckoutUrl?: string;
+  /** Plan upgrade / pricing URL (402). */
+  upgradeUrl?: string;
+  /** Customer billing portal URL for updating payment methods or invoices (402). */
+  portalUrl?: string;
   retryAfter?: number;
   headers?: Record<string, string>;
   rawBody?: unknown;
@@ -29,6 +37,10 @@ export class OilPriceAPIError extends Error {
   requiredPlan?: string;
   requiredFeature?: string;
   remediationUrl?: string;
+  checkoutUrl?: string;
+  creditPackCheckoutUrl?: string;
+  upgradeUrl?: string;
+  portalUrl?: string;
   retryAfter?: number;
   headers?: Record<string, string>;
   rawBody?: unknown;
@@ -55,6 +67,13 @@ export class AuthenticationError extends OilPriceAPIError {
   constructor(message = "Invalid API key", details: OilPriceAPIErrorDetails = {}) {
     super(message, 401, "AUTHENTICATION_ERROR", details);
     this.name = "AuthenticationError";
+  }
+}
+
+export class PaymentRequiredError extends OilPriceAPIError {
+  constructor(message = "Payment required", details: OilPriceAPIErrorDetails = {}) {
+    super(message, 402, details.code || "PAYMENT_REQUIRED", details);
+    this.name = "PaymentRequiredError";
   }
 }
 
@@ -173,6 +192,35 @@ export function errorFromResponse(response: Response, body: string, apiKey?: str
   const message = String(redact(reason || fallback, apiKey));
   const retryAfterHeader = headers.get("retry-after");
   const retryAfter = numberValue(envelope.retry_after) ?? (retryAfterHeader && /^\d+$/.test(retryAfterHeader) ? Number(retryAfterHeader) : undefined);
+  const upgradeUrl =
+    stringValue(envelope.upgrade_url) ||
+    stringValue(envelope.upgradeUrl) ||
+    (isEnvelope(envelope.upgrade) ? stringValue(envelope.upgrade.url) : undefined);
+  const checkoutUrl =
+    stringValue(envelope.checkout_url) ||
+    stringValue(envelope.checkoutUrl) ||
+    (isEnvelope(envelope.checkout) ? stringValue(envelope.checkout.url) : undefined);
+  const creditPackCheckoutUrl =
+    stringValue(envelope.credit_pack_checkout_url) ||
+    stringValue(envelope.creditPackCheckoutUrl) ||
+    (isEnvelope(envelope.credit_pack)
+      ? stringValue(envelope.credit_pack.checkout_url) || stringValue(envelope.credit_pack.url)
+      : undefined);
+  const portalUrl =
+    stringValue(envelope.portal_url) ||
+    stringValue(envelope.portalUrl) ||
+    stringValue(envelope.billing_portal_url) ||
+    (isEnvelope(envelope.portal) ? stringValue(envelope.portal.url) : undefined) ||
+    (isEnvelope(envelope.billing)
+      ? stringValue(envelope.billing.portal_url) || stringValue(envelope.billing.url)
+      : undefined);
+  const remediationUrl =
+    stringValue(envelope.remediation_url) ||
+    upgradeUrl ||
+    checkoutUrl ||
+    creditPackCheckoutUrl ||
+    portalUrl;
+
   const details: OilPriceAPIErrorDetails = {
     statusCode: response.status,
     code: stringValue(envelope.code) || stringValue(envelope.error_code) || failCode,
@@ -181,17 +229,38 @@ export function errorFromResponse(response: Response, body: string, apiKey?: str
     currentPlan: stringValue(envelope.current_plan) || stringValue(envelope.plan),
     requiredPlan: stringValue(envelope.required_plan),
     requiredFeature: stringValue(envelope.required_feature) || stringValue(envelope.feature),
-    // The historical-access 402 (UPGRADE_REQUIRED, api#10744) nests its link
-    // as `upgrade.url` and sends no top-level `upgrade_url`.
-    remediationUrl: stringValue(envelope.remediation_url)
-      || stringValue(envelope.upgrade_url)
-      || (isEnvelope(envelope.upgrade) ? stringValue(envelope.upgrade.url) : undefined),
+    remediationUrl,
+    checkoutUrl,
+    creditPackCheckoutUrl,
+    upgradeUrl,
+    portalUrl,
     retryAfter,
     headers: headersToRecord(headers),
     rawBody: safeBody,
   };
 
   if (response.status === 401) return new AuthenticationError(message, details);
+  if (response.status === 402) {
+    const recoveryHints: string[] = [];
+    const seenUrls = new Set<string>();
+    const addHint = (label: string, url?: string): void => {
+      if (!url) return;
+      const safeUrl = String(redact(url, apiKey));
+      if (seenUrls.has(safeUrl) || message.includes(safeUrl)) return;
+      seenUrls.add(safeUrl);
+      recoveryHints.push(`${label}: ${safeUrl}`);
+    };
+    addHint("Credit pack", creditPackCheckoutUrl);
+    addHint("Checkout", checkoutUrl);
+    addHint("Upgrade", upgradeUrl);
+    addHint("Billing portal", portalUrl);
+    if (recoveryHints.length === 0) {
+      addHint("Recovery", remediationUrl);
+    }
+    const enrichedMessage =
+      recoveryHints.length > 0 ? `${message} (${recoveryHints.join(" | ")})` : message;
+    return new PaymentRequiredError(enrichedMessage, details);
+  }
   if (response.status === 404) return new NotFoundError(message, details);
   if (response.status === 429) return new RateLimitError(message, retryAfter, details);
   if (response.status >= 500) return new ServerError(message, response.status, details);
@@ -201,7 +270,9 @@ export function errorFromResponse(response: Response, body: string, apiKey?: str
 export const isHTTPError = (error: unknown, status: number): error is OilPriceAPIError =>
   error instanceof OilPriceAPIError && error.statusCode === status;
 export const isAuthenticationError = (error: unknown): error is AuthenticationError => isHTTPError(error, 401);
-export const isQuotaError = (error: unknown): error is OilPriceAPIError => isHTTPError(error, 402);
+export const isPaymentRequiredError = (error: unknown): error is PaymentRequiredError =>
+  isHTTPError(error, 402);
+export const isQuotaError = (error: unknown): error is PaymentRequiredError => isHTTPError(error, 402);
 export const isEntitlementError = (error: unknown): error is OilPriceAPIError => isHTTPError(error, 403);
 export const isNotFoundError = (error: unknown): error is NotFoundError => isHTTPError(error, 404);
 export const isRateLimitError = (error: unknown): error is RateLimitError => isHTTPError(error, 429);

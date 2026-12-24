@@ -15,6 +15,7 @@ export { MAX_PER_PAGE, DEFAULT_PER_PAGE } from "./types.js";
 export type {
   OilPriceAPIConfig,
   RetryStrategy,
+  BillingWarning,
   Price,
   LatestPricesOptions,
   HistoricalPricesOptions,
@@ -324,6 +325,36 @@ export type {
 } from "./resources/subscriptions.js";
 export { SubscriptionsResource, intervalToSeconds } from "./resources/subscriptions.js";
 export {
+  verifyOilPriceResponse,
+  extractSignatureReceipt,
+  clearJwksCache,
+  DEFAULT_JWKS_URL,
+  DEFAULT_VERIFY_URL,
+  DEFAULT_JWKS_CACHE_TTL_MS,
+} from "./verification.js";
+export type {
+  Ed25519Jwk,
+  JwksDocument,
+  HeaderInput,
+  SignatureReceipt,
+  VerifyResponseOptions,
+  OnlineVerifyRequest,
+  OnlineVerifyResult,
+} from "./verification.js";
+export { EtagCache, DEFAULT_ETAG_CACHE_MAX_ENTRIES } from "./etag-cache.js";
+export type { EtagCacheEntry } from "./etag-cache.js";
+export {
+  calculateFuelSurcharge,
+  DEFAULT_FSC_BASE_PRICE,
+  DEFAULT_FSC_MPG,
+  DEFAULT_FSC_INCREMENT,
+  DEFAULT_FSC_PERCENT_PER_INCREMENT,
+} from "./fuel-surcharge-calculator.js";
+export type {
+  FuelSurchargeCalculationInput,
+  FuelSurchargeCalculation,
+} from "./fuel-surcharge-calculator.js";
+export {
   FuelSurchargeResource,
   LtlFuelSurchargeResource,
   ParcelFuelSurchargeResource,
@@ -345,6 +376,7 @@ export type {
   FuelSurchargePageOptions,
   ParcelLatestOptions,
   ParcelHistoryOptions,
+  FuelSurchargeFromLatestPriceOptions,
 } from "./resources/fuel-surcharge.js";
 export { WellProductionResource } from "./resources/well-production.js";
 export type {
@@ -388,6 +420,7 @@ export type {
 export {
   OilPriceAPIError,
   AuthenticationError,
+  PaymentRequiredError,
   RateLimitError,
   NotFoundError,
   ServerError,
@@ -396,6 +429,7 @@ export {
   errorFromResponse,
   isHTTPError,
   isAuthenticationError,
+  isPaymentRequiredError,
   isQuotaError,
   isEntitlementError,
   isNotFoundError,
