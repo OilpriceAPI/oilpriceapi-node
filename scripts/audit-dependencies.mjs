@@ -1,11 +1,5 @@
 import { spawnSync } from "node:child_process";
 
-// TypeDoc 0.28 needs minimatch 10's matchOne API; remove these exceptions in #150.
-const allowedAdvisories = new Set([
-  "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-  "https://github.com/advisories/GHSA-c859-jr93-m5j4",
-]);
-
 function audit(args) {
   const result = spawnSync("npm", ["audit", ...args, "--json"], {
     encoding: "utf8",
@@ -28,21 +22,10 @@ if (production.metadata.vulnerabilities.total !== 0) {
 }
 
 const full = audit([]);
-const findings = Object.values(full.vulnerabilities);
-const advisories = findings.flatMap(({ via }) =>
-  via.filter((entry) => typeof entry !== "string"),
-);
-if (
-  findings.some(({ severity }) => severity === "high" || severity === "critical") ||
-  (findings.length > 0 && advisories.length === 0) ||
-  advisories.some(
-    ({ name, severity, url }) =>
-      name !== "minimatch" || severity !== "moderate" || !allowedAdvisories.has(url),
-  )
-) {
-  throw new Error("Unexpected development dependency advisory; inspect npm audit");
+if (full.metadata.vulnerabilities.total !== 0) {
+  throw new Error(
+    `Dependency audit failed with ${full.metadata.vulnerabilities.total} findings; inspect npm audit`,
+  );
 }
 
-console.log(
-  `Dependency audit passed: 0 production findings; ${findings.length} development packages affected by the tracked minimatch advisory`,
-);
+console.log("Dependency audit passed: 0 production findings; 0 development findings");

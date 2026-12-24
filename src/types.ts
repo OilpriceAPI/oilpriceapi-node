@@ -4,6 +4,23 @@
 export type RetryStrategy = "exponential" | "linear" | "fixed";
 
 /**
+ * Proactive billing warning surfaced from 2xx response headers
+ * (`X-OilPriceAPI-Billing-Status` / `X-OilPriceAPI-Billing-Action`).
+ */
+export interface BillingWarning {
+  /** Billing status reported by the API (e.g. `"past_due"`). */
+  status: string;
+  /** Recommended action or self-serve billing link from `X-OilPriceAPI-Billing-Action`. */
+  action?: string;
+  /** HTTP status code of the response carrying the warning. */
+  statusCode: number;
+  /** API endpoint path that carried the warning. */
+  endpoint: string;
+  /** ISO 8601 timestamp when the warning was observed. */
+  receivedAt: string;
+}
+
+/**
  * Configuration options for OilPriceAPI client
  */
 export interface OilPriceAPIConfig {
@@ -61,6 +78,46 @@ export interface OilPriceAPIConfig {
    * @example "MyFuelPriceTracker"
    */
   appName?: string;
+
+  /**
+   * Enable automatic HTTP ETag / `If-None-Match` conditional caching for GET requests.
+   * When enabled, cached entries send `If-None-Match` and return the cached response body
+   * transparently on HTTP 304 Not Modified.
+   * @default true
+   */
+  etagCache?: boolean;
+
+  /**
+   * Maximum number of entries retained in the bounded in-memory ETag LRU cache.
+   * @default 256
+   */
+  etagCacheMaxEntries?: number;
+
+  /**
+   * Automatically verify Ed25519 cryptographic signatures offline on every signed 2xx response
+   * using Node's built-in `node:crypto` and the public JWKS endpoint.
+   * Throws an `OilPriceAPIError` with code `SIGNATURE_VERIFICATION_FAILED` if verification fails.
+   * @default false
+   */
+  verifySignatures?: boolean;
+
+  /**
+   * Override the JWKS endpoint used for offline Ed25519 signature verification.
+   * @default "https://api.oilpriceapi.com/.well-known/jwks.json"
+   */
+  jwksUrl?: string;
+
+  /**
+   * In-memory JWKS cache TTL in milliseconds.
+   * @default 3600000 (1 hour)
+   */
+  jwksCacheTtlMs?: number;
+
+  /**
+   * Optional callback invoked whenever a 2xx API response includes proactive billing
+   * headers (`X-OilPriceAPI-Billing-Status` / `X-OilPriceAPI-Billing-Action`).
+   */
+  onBillingWarning?: (warning: BillingWarning) => void;
 }
 
 /**

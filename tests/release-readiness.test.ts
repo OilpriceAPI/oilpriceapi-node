@@ -27,7 +27,7 @@ describe("release readiness", () => {
     expect(workflow).toContain("Verify release tag matches package version");
     expect(workflow).toContain("npm run audit:ci");
     expect(read("scripts/audit-dependencies.mjs")).toContain(
-      "GHSA-g3hv-75wg-m249",
+      "full.metadata.vulnerabilities.total !== 0",
     );
     expect(workflow).toContain("npm run smoke:package");
     expect(smokeScript).toMatch(/npm run build[\s\S]*npm pack/);

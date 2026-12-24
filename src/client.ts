@@ -1,6 +1,7 @@
 import type {
   OilPriceAPIConfig,
   RetryStrategy,
+  BillingWarning,
   Price,
   LatestPricesOptions,
   HistoricalPricesOptions,
@@ -13,6 +14,15 @@ import type {
   DemoCommoditiesResponse,
 } from "./types.js";
 import { MAX_PER_PAGE, DEFAULT_PER_PAGE } from "./types.js";
+import { EtagCache, DEFAULT_ETAG_CACHE_MAX_ENTRIES } from "./etag-cache.js";
+import {
+  extractSignatureReceipt,
+  verifyOilPriceResponse,
+  type SignatureReceipt,
+  type VerifyResponseOptions,
+  type OnlineVerifyRequest,
+  type OnlineVerifyResult,
+} from "./verification.js";
 import type { MarketBrief, MarketBriefOptions } from "./resources/market-brief.js";
 import {
   OilPriceAPIError,
@@ -49,6 +59,36 @@ import { FuelSurchargeResource } from "./resources/fuel-surcharge.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getSafeHeaders(response: Response): Headers {
+  return response.headers instanceof Headers ? response.headers : new Headers();
+}
+
+function headersToRecord(headers: Headers): Record<string, string> {
+  return Object.fromEntries(headers.entries());
+}
+
+function mergeResponseHeaders(cached: Record<string, string>, incoming: Headers): Headers {
+  const merged = new Headers(cached);
+  incoming.forEach((value, key) => {
+    merged.set(key, value);
+  });
+  return merged;
+}
+
+function hasHeaderIgnoreCase(headers: Record<string, string>, name: string): boolean {
+  const lower = name.toLowerCase();
+  return Object.keys(headers).some((key) => key.toLowerCase() === lower);
+}
+
+async function readRawBody(response: Response): Promise<{ buffer: Buffer; text: string }> {
+  if (typeof response.arrayBuffer === "function") {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    return { buffer, text: buffer.toString("utf8") };
+  }
+  const text = await response.text();
+  return { buffer: Buffer.from(text, "utf8"), text };
 }
 
 /**
@@ -126,10 +166,14 @@ function isDurableQuotaExhaustion(error: RateLimitError): boolean {
 export interface APIResponse<T> {
   /** Parsed response data (same shape the non-raw method would return). */
   data: T;
-  /** HTTP status code (e.g., 200, 201). */
+  /** HTTP status code (e.g., 200, 201, 304). */
   status: number;
   /** Response headers. */
   headers: Headers;
+  /** Raw response body bytes captured before JSON parsing (for offline Ed25519 verification). */
+  rawBody?: Buffer;
+  /** Signature receipt extracted from (or verified against) response headers, if present. */
+  signatureReceipt?: SignatureReceipt | null;
 }
 
 /**
@@ -168,6 +212,24 @@ export class OilPriceAPI {
   private debug: boolean;
   private appUrl?: string;
   private appName?: string;
+  private etagCacheEnabled: boolean;
+  private etagCache: EtagCache;
+  private verifySignatures: boolean;
+  private jwksUrl?: string;
+  private jwksCacheTtlMs?: number;
+  private onBillingWarning?: (warning: BillingWarning) => void;
+
+  /**
+   * Cryptographic signature receipt from the most recent successful response,
+   * or `null` if the response was not signed (or no request has completed yet).
+   */
+  public lastSignatureReceipt: SignatureReceipt | null = null;
+
+  /**
+   * Proactive billing warning from the most recent successful response carrying
+   * `X-OilPriceAPI-Billing-Status` / `X-OilPriceAPI-Billing-Action`, or `null`.
+   */
+  public lastBillingWarning: BillingWarning | null = null;
 
   /**
    * Diesel prices resource (state averages + station-level pricing)
@@ -308,6 +370,16 @@ export class OilPriceAPI {
     this.debug = config.debug || false;
     this.appUrl = config.appUrl;
     this.appName = config.appName;
+    this.etagCacheEnabled = config.etagCache !== false;
+    this.etagCache = new EtagCache(
+      config.etagCacheMaxEntries !== undefined
+        ? config.etagCacheMaxEntries
+        : DEFAULT_ETAG_CACHE_MAX_ENTRIES,
+    );
+    this.verifySignatures = config.verifySignatures === true;
+    this.jwksUrl = config.jwksUrl;
+    this.jwksCacheTtlMs = config.jwksCacheTtlMs;
+    this.onBillingWarning = config.onBillingWarning;
 
     // Initialize resources
     this.diesel = new DieselResource(this);
@@ -343,6 +415,66 @@ export class OilPriceAPI {
       );
     }
     return this.apiKey;
+  }
+
+  /**
+   * Clear all entries from this client's in-memory ETag conditional cache.
+   */
+  public clearEtagCache(): void {
+    this.etagCache.clear();
+  }
+
+  /**
+   * Inspect response headers for proactive billing warnings
+   * (`X-OilPriceAPI-Billing-Status` / `X-OilPriceAPI-Billing-Action`).
+   */
+  private inspectBillingWarning(headers: Headers, statusCode: number, endpoint: string): void {
+    const status = headers.get("x-oilpriceapi-billing-status")?.trim();
+    const action = headers.get("x-oilpriceapi-billing-action")?.trim();
+    if (!status && !action) {
+      this.lastBillingWarning = null;
+      return;
+    }
+
+    const warning: BillingWarning = {
+      status: status || "warning",
+      statusCode,
+      endpoint,
+      receivedAt: new Date().toISOString(),
+    };
+    if (action) {
+      warning.action = action;
+    }
+    this.lastBillingWarning = warning;
+    this.onBillingWarning?.(warning);
+  }
+
+  /**
+   * Extract (and optionally verify offline) the Ed25519 signature receipt from
+   * raw response bytes and HTTP headers.
+   */
+  private async processSignatureReceipt(
+    rawBody: Buffer,
+    headers: Headers,
+  ): Promise<SignatureReceipt | null> {
+    const extracted = extractSignatureReceipt(headers, rawBody);
+    if (!extracted) {
+      this.lastSignatureReceipt = null;
+      return null;
+    }
+
+    if (this.verifySignatures) {
+      const verified = await verifyOilPriceResponse(rawBody, headers, {
+        jwksUrl: this.jwksUrl,
+        jwksCacheTtlMs: this.jwksCacheTtlMs,
+        throwOnFailure: true,
+      });
+      this.lastSignatureReceipt = verified;
+      return verified;
+    }
+
+    this.lastSignatureReceipt = extracted;
+    return extracted;
   }
 
   /**
@@ -613,6 +745,13 @@ export class OilPriceAPI {
             });
           }
 
+          const cacheKey = url.toString();
+          const cachedEntry =
+            this.etagCacheEnabled && method === "GET" ? this.etagCache.get(cacheKey) : undefined;
+          if (cachedEntry && !hasHeaderIgnoreCase(headers, "if-none-match")) {
+            headers["If-None-Match"] = cachedEntry.etag;
+          }
+
           const fetchOptions: RequestInit = {
             method,
             headers,
@@ -624,6 +763,7 @@ export class OilPriceAPI {
           }
 
           const response = await fetch(url.toString(), fetchOptions);
+          const responseHeaders = getSafeHeaders(response);
 
           // The abort timer stays armed until the body has been consumed.
           // Clearing it here — the moment headers arrived — left nothing to
@@ -631,6 +771,42 @@ export class OilPriceAPI {
           // long as the peer held the socket open, whatever `timeout` said
           // (#81). The `finally` below is the single cleanup point.
           this.log(`Response: ${response.status} ${response.statusText}`);
+
+          // Handle HTTP 304 Not Modified before `!response.ok` (fetch marks 304 as ok=false).
+          if (response.status === 304 && cachedEntry) {
+            // Drain any empty 304 body cleanly before returning cached bytes.
+            if (typeof response.arrayBuffer === "function") {
+              await response.arrayBuffer();
+            } else if (typeof response.text === "function") {
+              await response.text();
+            }
+
+            const mergedHeaders = mergeResponseHeaders(cachedEntry.headers, responseHeaders);
+            const updatedEtag = responseHeaders.get("etag") || cachedEntry.etag;
+            this.etagCache.set(cacheKey, {
+              ...cachedEntry,
+              etag: updatedEtag,
+              headers: headersToRecord(mergedHeaders),
+            });
+
+            this.inspectBillingWarning(mergedHeaders, response.status, url.pathname);
+            const signatureReceipt = await this.processSignatureReceipt(
+              cachedEntry.rawBody,
+              mergedHeaders,
+            );
+
+            // Re-parse from cached text so caller mutations never corrupt the cache.
+            const cachedData: unknown = JSON.parse(cachedEntry.text);
+            return {
+              data: options?.unshaped
+                ? (cachedData as T)
+                : this.shapeResponseData<T>(cachedData),
+              status: 304,
+              headers: mergedHeaders,
+              rawBody: cachedEntry.rawBody,
+              signatureReceipt,
+            };
+          }
 
           // Handle error responses
           if (!response.ok) {
@@ -663,13 +839,18 @@ export class OilPriceAPI {
           }
 
           // Handle empty responses (e.g., 204 No Content from DELETE)
-          const responseText = await response.text();
+          const { buffer: rawBody, text: responseText } = await readRawBody(response);
+          this.inspectBillingWarning(responseHeaders, response.status, url.pathname);
+
           if (!responseText) {
             this.log("Empty response body");
+            const signatureReceipt = await this.processSignatureReceipt(rawBody, responseHeaders);
             return {
               data: {} as T,
               status: response.status,
-              headers: response.headers,
+              headers: responseHeaders,
+              rawBody,
+              signatureReceipt,
             };
           }
 
@@ -686,6 +867,22 @@ export class OilPriceAPI {
               "INVALID_RESPONSE",
             );
           }
+
+          const signatureReceipt = await this.processSignatureReceipt(rawBody, responseHeaders);
+
+          if (this.etagCacheEnabled && method === "GET") {
+            const etag = responseHeaders.get("etag");
+            if (etag) {
+              this.etagCache.set(cacheKey, {
+                etag,
+                rawBody,
+                text: responseText,
+                headers: headersToRecord(responseHeaders),
+                status: response.status,
+              });
+            }
+          }
+
           const responseObject = isRecord(responseData) ? responseData : undefined;
 
           this.log("Response data received", {
@@ -696,7 +893,9 @@ export class OilPriceAPI {
           return {
             data: options?.unshaped ? (responseData as T) : this.shapeResponseData<T>(responseData),
             status: response.status,
-            headers: response.headers,
+            headers: responseHeaders,
+            rawBody,
+            signatureReceipt,
           };
         } catch (error) {
           // Handle abort (timeout)
@@ -1054,6 +1253,130 @@ export class OilPriceAPI {
   }
 
   /**
+   * Verify the most recent signed response offline using Node's built-in Ed25519 crypto.
+   *
+   * @throws {ValidationError} When no signed response with raw body is cached on this client.
+   */
+  async verifyLastResponse(options: VerifyResponseOptions = {}): Promise<SignatureReceipt> {
+    const receipt = this.lastSignatureReceipt;
+    if (!receipt || !receipt.rawBody) {
+      throw new ValidationError(
+        "No signed response is available on client.lastSignatureReceipt. Make a request first.",
+      );
+    }
+
+    const headers: Record<string, string> = {
+      "x-oilpriceapi-key-id": receipt.keyId,
+      "x-oilpriceapi-signature-algorithm": receipt.algorithm,
+      "x-oilpriceapi-signature-timestamp": receipt.timestamp,
+      "x-oilpriceapi-content-sha256": receipt.contentSha256,
+      "x-oilpriceapi-signature": receipt.signature,
+      "x-oilpriceapi-verify-url": receipt.verifyUrl,
+    };
+
+    const verified = await verifyOilPriceResponse(receipt.rawBody, headers, {
+      jwksUrl: this.jwksUrl,
+      jwksCacheTtlMs: this.jwksCacheTtlMs,
+      ...options,
+    });
+    this.lastSignatureReceipt = verified;
+    return verified;
+  }
+
+  /**
+   * Online signature verification fallback calling `POST /v1/verify`.
+   *
+   * Accepts a {@link SignatureReceipt} (for example `client.lastSignatureReceipt`),
+   * an explicit {@link OnlineVerifyRequest}, or no argument (defaults to
+   * `client.lastSignatureReceipt`). Does not require an API key.
+   */
+  async verifyReceipt(
+    input?: SignatureReceipt | OnlineVerifyRequest,
+  ): Promise<OnlineVerifyResult> {
+    const source = input ?? this.lastSignatureReceipt;
+    if (!source) {
+      throw new ValidationError(
+        "Provide a SignatureReceipt or OnlineVerifyRequest, or make a signed request first.",
+      );
+    }
+
+    const payload: Record<string, string> = {
+      timestamp: source.timestamp,
+      signature: source.signature,
+    };
+
+    if ("rawBody" in source && source.rawBody) {
+      payload.body = source.rawBody.toString("utf8");
+    } else if ("body" in source && typeof source.body === "string") {
+      payload.body = source.body;
+    }
+
+    if (source.contentSha256) {
+      payload.content_sha256 = source.contentSha256;
+    }
+    if (source.keyId) {
+      payload.key_id = source.keyId;
+    }
+
+    if (!payload.timestamp || !payload.signature || (!payload.body && !payload.content_sha256)) {
+      throw new ValidationError(
+        "verifyReceipt requires timestamp, signature, and either body or contentSha256.",
+      );
+    }
+
+    const url = resolveApiUrl(this.baseUrl, "/v1/verify");
+    this.log(`Verify receipt request: ${url.toString()}`);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "User-Agent": buildUserAgent(),
+        "X-SDK-Name": SDK_NAME,
+        "X-SDK-Version": SDK_VERSION,
+      };
+      if (this.apiKey) {
+        headers.Authorization = `Token ${this.apiKey}`;
+      }
+
+      const response = await fetch(url.toString(), {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const responseText = await response.text();
+      if (!response.ok) {
+        throw errorFromResponse(response, responseText, this.apiKey || undefined);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(responseText);
+      } catch {
+        throw new OilPriceAPIError(
+          `Invalid JSON in ${response.status} response from ${url.pathname}`,
+          response.status,
+          "INVALID_RESPONSE",
+        );
+      }
+
+      const data = isRecord(parsed) && isRecord(parsed.data) ? parsed.data : parsed;
+      return data as OnlineVerifyResult;
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new TimeoutError("Request timeout", this.timeout);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /**
    * Minimal fetch for the no-auth demo endpoints.
    *
    * Unlike {@link request}, this does NOT run the latest/historical response
@@ -1064,30 +1387,74 @@ export class OilPriceAPI {
     // Same origin guard as the authenticated path (#80). The demo endpoints
     // send no credential, but an SDK that can be pointed at an arbitrary host
     // is still an SSRF primitive for whatever process embeds it.
-    const url = resolveApiUrl(this.baseUrl, endpoint).toString();
+    const resolved = resolveApiUrl(this.baseUrl, endpoint);
+    const url = resolved.toString();
     this.log(`Demo request: ${url}`);
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
     try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "User-Agent": buildUserAgent(),
+        "X-SDK-Name": SDK_NAME,
+        "X-SDK-Version": SDK_VERSION,
+      };
+
+      const cachedEntry = this.etagCacheEnabled ? this.etagCache.get(url) : undefined;
+      if (cachedEntry) {
+        headers["If-None-Match"] = cachedEntry.etag;
+      }
+
       const response = await fetch(url, {
         method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": buildUserAgent(),
-          "X-SDK-Name": SDK_NAME,
-          "X-SDK-Version": SDK_VERSION,
-        },
+        headers,
         signal: controller.signal,
       });
+      const responseHeaders = getSafeHeaders(response);
+
+      if (response.status === 304 && cachedEntry) {
+        if (typeof response.arrayBuffer === "function") {
+          await response.arrayBuffer();
+        } else if (typeof response.text === "function") {
+          await response.text();
+        }
+        const mergedHeaders = mergeResponseHeaders(cachedEntry.headers, responseHeaders);
+        this.etagCache.set(url, {
+          ...cachedEntry,
+          etag: responseHeaders.get("etag") || cachedEntry.etag,
+          headers: headersToRecord(mergedHeaders),
+        });
+        this.inspectBillingWarning(mergedHeaders, response.status, resolved.pathname);
+        await this.processSignatureReceipt(cachedEntry.rawBody, mergedHeaders);
+        const parsed: unknown = JSON.parse(cachedEntry.text);
+        return (isRecord(parsed) && parsed.data !== undefined ? parsed.data : parsed) as T;
+      }
 
       if (!response.ok) {
         const body = await response.text();
         throw errorFromResponse(response, body);
       }
 
-      const parsed: unknown = JSON.parse(await response.text());
+      const { buffer: rawBody, text } = await readRawBody(response);
+      this.inspectBillingWarning(responseHeaders, response.status, resolved.pathname);
+      await this.processSignatureReceipt(rawBody, responseHeaders);
+
+      if (this.etagCacheEnabled) {
+        const etag = responseHeaders.get("etag");
+        if (etag && text) {
+          this.etagCache.set(url, {
+            etag,
+            rawBody,
+            text,
+            headers: headersToRecord(responseHeaders),
+            status: response.status,
+          });
+        }
+      }
+
+      const parsed: unknown = JSON.parse(text);
       // Demo envelope is { status: "success", data: { ... } }.
       return (isRecord(parsed) && parsed.data !== undefined ? parsed.data : parsed) as T;
     } catch (error) {
