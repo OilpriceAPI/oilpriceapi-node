@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-24
+
+### Added
+
+- Offline Ed25519 signature verification against `/.well-known/jwks.json` plus online receipt verification helper (#175).
+- Bounded `ETag` / `If-None-Match` (`304 Not Modified`) caching for GET requests (#175).
+- Self-serve HTTP 402 recovery URLs (`checkout_url`, `credit_pack_checkout_url`, `upgrade_url`, `portal_url`) and proactive billing warning header callbacks (#175).
+- Fuel surcharge (FSC) invoice audit helper (#175).
+
+### Security
+
+- Cleared transitive `minimatch` security advisories (#175).
+
 ## [2.4.1] - 2026-12-19
 
 ### Documentation
