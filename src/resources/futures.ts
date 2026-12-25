@@ -386,7 +386,7 @@ export interface SettlementCurveContract {
 
 interface SettlementSeries {
   name: string;
-  exchange: string;
+  source: string;
   /** `"GBp"` (pence sterling, not pounds) for NBP, `"EUR"` for Irish power */
   currency: string;
   /** `"pence per therm"` or `"EUR per MWh"` */
