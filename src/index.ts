@@ -66,11 +66,17 @@ export type {
   FuturesSpreadHistoryPoint,
   FuturesSpreadHistory,
   FuturesContractFamilySlug,
+  SettlementCurve,
+  SettlementCurveContract,
+  SettlementCurveSlug,
+  SettlementHistory,
+  SettlementHistoryOptions,
 } from "./resources/futures.js";
 export {
   FUTURES_CONTRACTS,
   FUTURES_FAMILY_SLUGS,
   FuturesContractFamily,
+  SettlementCurveFamily,
 } from "./resources/futures.js";
 export type {
   MetricsDateRangeOptions,

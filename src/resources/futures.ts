@@ -365,6 +365,65 @@ export type FuturesContractFamilySlug =
   | "eua-carbon"
   | "uk-carbon";
 
+/** Slugs of the families served as daily settlement curves. */
+export type SettlementCurveSlug = "nbp-gas" | "irish-power";
+
+/** One contract on a settlement curve. */
+export interface SettlementCurveContract {
+  /** Delivery contract, e.g. `2027-01`, `2027-Q1`, `2027-summer` or `2027` */
+  contract: string;
+  /** Length of the delivery period. Irish power has no seasons. */
+  period: "month" | "quarter" | "season" | "year";
+  /** First delivery day, `YYYY-MM-DD` */
+  delivery_start: string;
+  /** Last delivery day, `YYYY-MM-DD` */
+  delivery_end: string;
+  /** Settlement in the response's `unit` */
+  settlement: number;
+  /** True for a day-weighted average of the monthly contracts (NBP only) */
+  derived: boolean;
+}
+
+interface SettlementSeries {
+  name: string;
+  exchange: string;
+  /** `"GBp"` (pence sterling, not pounds) for NBP, `"EUR"` for Irish power */
+  currency: string;
+  /** `"pence per therm"` or `"EUR per MWh"` */
+  unit: string;
+  /** Present when the series needs a caveat */
+  note?: string;
+}
+
+/** Settlement curve for one trading date, from `GET /v1/futures/{slug}`. */
+export interface SettlementCurve extends SettlementSeries {
+  /** Trading date, `YYYY-MM-DD` */
+  trade_date: string;
+  /** True when the newest curve is more than five days old */
+  stale: boolean;
+  contracts: SettlementCurveContract[];
+}
+
+/** One contract by trading date, from `GET /v1/futures/{slug}/historical`. */
+export interface SettlementHistory extends SettlementSeries {
+  contract: string;
+  period: SettlementCurveContract["period"];
+  derived: boolean;
+  start_date: string;
+  end_date: string;
+  count: number;
+  /** Oldest first */
+  settlements: Array<{ trade_date: string; settlement: number }>;
+}
+
+/** Trading-date range for {@link SettlementCurveFamily.historical}. */
+export interface SettlementHistoryOptions {
+  /** First trading date, `YYYY-MM-DD` (default: 365 days before `endDate`) */
+  startDate?: string;
+  /** Last trading date, `YYYY-MM-DD` (default: today) */
+  endDate?: string;
+}
+
 /**
  * Ergonomic contract codes for the most-requested futures families (issue #1).
  *
@@ -451,7 +510,82 @@ export function resolveFuturesFamilySlug(codeOrSlug: string): FuturesContractFam
  * does not list yet still reaches the API.
  */
 export function futuresPathSlug(contract: string): string {
+  assertNotSettlementCurve(contract);
   return resolveFuturesFamilySlug(contract) ?? contract.trim();
+}
+
+/**
+ * UK NBP gas and Irish power return a different shape and have no `/curve`,
+ * `/ohlc` or `/intraday` route, so the generic methods refuse them by name.
+ */
+function assertNotSettlementCurve(contract: string): void {
+  const input = contract.trim().toLowerCase();
+  const helper =
+    input === "nbp-gas" || input === "nbp"
+      ? "nbpGas"
+      : input === "irish-power" || input === "isem"
+        ? "irishPower"
+        : null;
+  if (helper) {
+    throw new ValidationError(
+      `"${contract}" is a daily settlement curve. Use client.futures.${helper}().curve(date) ` +
+        `or client.futures.${helper}().historical("2027-Q1").`,
+    );
+  }
+}
+
+/**
+ * Daily settlements for UK NBP gas or Irish SEM baseload power. Obtain an
+ * instance via {@link FuturesResource.nbpGas} or
+ * {@link FuturesResource.irishPower}.
+ *
+ * @example
+ * ```typescript
+ * const curve = await client.futures.nbpGas().curve("2026-12-23");
+ * const history = await client.futures.irishPower().historical("2027-Q1");
+ * ```
+ */
+export class SettlementCurveFamily {
+  constructor(
+    private client: OilPriceAPI,
+    /** The family slug used in the API path. */
+    public readonly slug: SettlementCurveSlug,
+  ) {}
+
+  /**
+   * Get every contract settled on one trading date.
+   *
+   * @param date - Trading date, `YYYY-MM-DD` (default: latest available).
+   */
+  async curve(date?: string): Promise<SettlementCurve> {
+    return this.client["request"]<SettlementCurve>(
+      `/v1/futures/${encodeURIComponent(this.slug)}`,
+      date ? { date } : {},
+    );
+  }
+
+  /**
+   * Get daily settlements for one contract, oldest first.
+   *
+   * @param contract - Month `2027-01`, quarter `2027-Q1`, year `2027` or, for
+   *   NBP only, season `2027-summer` / `2027-winter`.
+   * @param options - Trading-date range, at most 1830 days.
+   */
+  async historical(
+    contract: string,
+    options?: SettlementHistoryOptions,
+  ): Promise<SettlementHistory> {
+    if (typeof contract !== "string" || !contract.trim()) {
+      throw new ValidationError('Contract must be a delivery period such as "2027-01" or "2027-Q1"');
+    }
+    const params: Record<string, string> = { contract: contract.trim() };
+    if (options?.startDate) params.start_date = options.startDate;
+    if (options?.endDate) params.end_date = options.endDate;
+    return this.client["request"]<SettlementHistory>(
+      `/v1/futures/${encodeURIComponent(this.slug)}/historical`,
+      params,
+    );
+  }
 }
 
 /**
@@ -611,6 +745,7 @@ export class FuturesResource {
       throw new ValidationError("Contract symbol must be a non-empty string");
     }
 
+    assertNotSettlementCurve(contract);
     const slug = resolveFuturesFamilySlug(contract);
     if (!slug) {
       throw new ValidationError(
@@ -872,5 +1007,21 @@ export class FuturesResource {
   /** UK carbon allowance (UKA) futures family helper. */
   ukCarbon(): FuturesContractFamily {
     return this.family("uk-carbon");
+  }
+
+  /**
+   * UK NBP natural gas daily settlements, in pence per therm (`"GBp"`).
+   * Quarters, seasons and years are averages derived from the monthly contracts.
+   */
+  nbpGas(): SettlementCurveFamily {
+    return new SettlementCurveFamily(this.client, "nbp-gas");
+  }
+
+  /**
+   * Irish SEM baseload power daily settlements, in EUR per MWh. Thinly traded:
+   * a settlement may be an exchange estimate.
+   */
+  irishPower(): SettlementCurveFamily {
+    return new SettlementCurveFamily(this.client, "irish-power");
   }
 }
