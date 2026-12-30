@@ -189,6 +189,20 @@ const [price] = await client.getLatestPrices({
 console.log(price.code, price.price, price.currency, price.unit, price.created_at);
 ```
 
+## UK NBP Gas And Irish Power Settlements
+
+```typescript
+const curve = await client.futures.nbpGas().curve("2026-12-23");
+const history = await client.futures.irishPower().historical("2027-Q1");
+```
+
+NBP is quoted in pence per therm (`currency` is `"GBp"`, not pounds); its
+quarters, seasons and years are averages derived from the monthly contracts and
+are marked `derived`. Irish power is quoted in EUR per MWh and is thinly traded,
+so a settlement may be an exchange estimate. Both are end-of-day values, one per trading date. The UK
+day-ahead price is the ordinary code `NATURAL_GAS_NBP_DAY_AHEAD_GBP`, also in
+pence per therm.
+
 ## Carrier Fuel Surcharges
 
 `client.fuelSurcharge` reads published LTL and parcel carrier fuel surcharges.
