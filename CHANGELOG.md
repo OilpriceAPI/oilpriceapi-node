@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Deprecated
+
+- `alerts.triggers()` returns HTTP 410. Use `alerts.list()` or `alerts.get(id)` for the trigger count and most recent trigger time. Existing calls still receive the server response.
+
 ## [2.5.0] - 2026-12-24
 
 ### Added

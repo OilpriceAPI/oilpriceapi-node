@@ -109,7 +109,7 @@ export interface WebhookTestResponse {
   error?: string;
 }
 
-/** A record returned by the deprecated trigger-history endpoint. */
+/** @deprecated Trigger history is retired. Use a PriceAlert for the latest trigger and count. */
 export type AlertTrigger = Record<string, unknown>;
 
 /** One triggered analytics alert returned by analytics history. */
@@ -536,20 +536,16 @@ export class AlertsResource {
   }
 
   /**
-   * Get available alert triggers
-   *
-   * Returns list of supported trigger conditions and event types.
-   *
-   * @returns Array of available triggers
-   *
-   * @throws {OilPriceAPIError} If API request fails
+   * @deprecated Trigger history returns HTTP 410. Use `list()` or `get(id)`
+   * to read `trigger_count` and `last_triggered_at` on each price alert.
+   * These fields summarize activity. Use a webhook to record future events.
+   * `analyticsHistory()` covers analytics alerts only.
    *
    * @example
    * ```typescript
-   * const triggers = await client.alerts.triggers();
-   * triggers.forEach(trigger => {
-   *   console.log(`${trigger.name}: ${trigger.description}`);
-   * });
+   * for (const alert of await client.alerts.list()) {
+   *   console.log(alert.name, alert.trigger_count, alert.last_triggered_at ?? "Never triggered");
+   * }
    * ```
    */
   async triggers(): Promise<AlertTrigger[]> {
