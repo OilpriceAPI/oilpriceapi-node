@@ -8,6 +8,8 @@ access, and executable example manifests.
 [![Tests](https://github.com/OilpriceAPI/oilpriceapi-node/actions/workflows/test.yml/badge.svg)](https://github.com/OilpriceAPI/oilpriceapi-node/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
+[![Rhine Kaub Water Level](https://live.oilpriceapi.com/badge/rhine-kaub.svg)](https://www.oilpriceapi.com/live/rhine-kaub-water-level) [![Panama Canal Tanker Transits](https://live.oilpriceapi.com/badge/panama-chokepoint.svg)](https://www.oilpriceapi.com/live/global-maritime-chokepoints)
+
 Mutable offer, catalog, freshness, entitlement, and data-rights wording is
 governed by the reviewed
 [`product-facts.json`](https://api.oilpriceapi.com/product-facts.json) contract.
